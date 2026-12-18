@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Kızılırmak Deltası Kuş Cenneti – AR Kitap</title>
+<style>
+  html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  /* z-index:0 -> MindAR'ın kamera görüntüsü arka planın arkasında kaybolmasın */
+  #ar { position:absolute; inset:0; z-index:0; overflow:hidden; }
+  #baslat { position:absolute; inset:0; z-index:20; display:flex; flex-direction:column; align-items:center;
+    justify-content:center; gap:18px; background:linear-gradient(160deg,#1f3b2c,#0e1d16); color:#fff; text-align:center; padding:24px; }
+  #baslat h1 { margin:0; font-size:26px; }
+  #baslat p { margin:0; opacity:.85; max-width:320px; line-height:1.4; }
+  #baslat button { font-size:20px; padding:14px 34px; border:0; border-radius:999px; background:#e8a33d; color:#222; font-weight:700; }
+  #altyazi { position:absolute; left:12px; right:12px; bottom:84px; z-index:10; display:none;
+    background:rgba(255,255,255,.93); color:#222; border-radius:18px; padding:14px 18px; font-size:18px; line-height:1.4;
+    box-shadow:0 6px 20px rgba(0,0,0,.25); }
+  #altyazi b { color:#b0521c; }
+  #tekrar { position:absolute; left:50%; transform:translateX(-50%); bottom:24px; z-index:10; display:none;
+    font-size:17px; padding:12px 24px; border:0; border-radius:999px; background:#e8a33d; color:#222; font-weight:700; }
+  #ipucu { position:absolute; top:16px; left:0; right:0; z-index:10; text-align:center; color:#fff; font-size:16px;
+    text-shadow:0 1px 4px #000; display:none; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+    "mindar-image-three": "https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-three.prod.js"
+  }
+}
+</script>
+</head>
+<body>
+<div id="ar"></div>
+<div id="baslat">
+  <h1>Kızılırmak Deltası Kuş Cenneti</h1>
+  <p>Telefonunu kitapçıktaki bir kuş sayfasına tut, kuş canlansın ve kendini anlatsın.</p>
+  <button id="baslatBtn">Başla</button>
+</div>
+<div id="ipucu">Kamerayı kitapçıktaki bir kuş sayfasına tut 📖</div>
+<div id="altyazi"></div>
+<button id="tekrar">🔊 Tekrar dinle</button>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MindARThree } from 'mindar-image-three';
+
+/* =====================================================================
+   AYARLAR
+   - tetikleyici_gorseller.mind: TÜM tetikleyici görseller TEK dosyada, aşağıdaki
+     "hedef" sırasıyla derlenmeli (0 = ilk görsel, 1 = ikinci görsel ...).
+   - Yeni kuş eklemek için KUSLAR listesine bir blok daha ekle.
+   ===================================================================== */
+const HEDEF = './tetikleyici_gorseller.mind';   // 0 = kerkenez, 1 = pelikan, 2 = flamingo, 3 = kara leylek, 4 = yeşilbaş ördek görseli
+
+const KUSLAR = [
+  {
+    ad: 'Kerkenez',
+    hedef: 0,                                  // targets.mind içindeki sıra
+    model: './kerkenez_model.glb',
+    ses: ['./kerkenez_ses.mp3'],
+    konusmaAni: 5.0,                           // sn: Giris animasyonunda kuşun dala konduğu an
+    olcek: 1.6, x: 0.0, y: -0.30,              // sayfadaki boyut ve konum (sayfa genişliği = 1)
+    egim: 55, cevir: -25,                      // izometrik görünüm (derece)
+    metin: [
+      "Merhaba! Ben <b>kerkenez</b>. Kızılırmak Deltası Kuş Cenneti'nde yaşayan küçük bir yırtıcı kuşum.",
+      "Boyum 32 ile 39 santimetre arasında. Kanatlarımı açınca yaklaşık 70-80 santimetreyi bulurum.",
+      "Ben bir erkek kerkenezim: başım ve kuyruğum mavimsi gri, sırtım siyah benekli kızıl kahverengi. Dişilerimiz daha kahverengidir.",
+      "Kanatlarım ince ve sivri, kuyruğum uzun. Kuyruğumun ucundaki siyah bandı fark ettin mi?",
+      "En sevdiğim numaram havada asılı kalmak! Rüzgâra karşı kanat çırparak olduğum yerde durur, aşağıdaki avımı gözetlerim.",
+      "Gözlerim çok keskindir. Fareleri, böcekleri ve kertenkeleleri yüksekten bile görebilirim.",
+      "Yuvamı kendim yapmam. Kayalıklara, binalara ya da eski karga yuvalarına yerleşirim.",
+      "Türkiye'nin hemen her yerinde, yılın her mevsiminde beni görebilirsin. Kuş Cenneti'nde 360'tan fazla kuş türüyle birlikte yaşıyorum. Bizi korumayı unutma, hoşça kal!"
+    ],
+    // her satırın ses kaydında başladığı saniye (null = sesin süresine göre otomatik)
+    zamanlar: [0, 6.1, 13.7, 22.4, 28.3, 36.1, 42.0, 47.5]
+  },
+  {
+    ad: 'Tepeli Pelikan',
+    hedef: 1,
+    model: './pelikan_model.glb',
+    ses: ['./pelikan_ses.mp3'],
+    konusmaAni: 5.4,                           // sn: pelikanın yüzüp ortada durduğu an
+    olcek: 1.6, x: -0.02, y: -0.32,
+    egim: 55, cevir: 60,                       // 60 = gaga resimdeki gibi sağa baksın
+    metin: [
+      "Merhaba! Ben <b>tepeli pelikan</b>. Kızılırmak Deltası Kuş Cenneti'nin göllerinde yüzen iri bir su kuşuyum.",
+      "Başımın üstündeki kıvırcık tüylere bak! Adımdaki \"tepeli\" sözcüğü bu tüylerden geliyor.",
+      "Dünyanın en büyük pelikan türüyüm. Boyum 160 ile 180 santimetre arasında, kanatlarımı açınca üç metreyi bulurum.",
+      "Ağırlığım 10 kilogramı geçebilir. Uçabilen en ağır kuşlardan biriyim!",
+      "Gagamın altında esneyebilen kocaman bir kese var. Bu keseyle sudan bir seferde çok sayıda balık yakalarım.",
+      "Kesem üreme döneminde parlak turuncuya döner. Ayaklarım perdelidir, bu yüzden çok iyi yüzerim.",
+      "Göller, bataklıklar ve deltalar benim evim. Ama yaşam alanlarımın kaybolması ve suların kirlenmesi yüzünden sayımız azaldı.",
+      "Sulak alanları temiz tutarsan bana da yardım etmiş olursun. Hoşça kal!"
+    ],
+    zamanlar: [0, 7.3, 13.2, 21.8, 27.0, 34.4, 41.0, 49.6]
+  },
+  {
+    ad: 'Flamingo',
+    hedef: 2,
+    model: './flamingo_model.glb',
+    ses: ['./flamingo_ses.mp3'],
+    konusmaAni: 5.4,                           // sn: flamingonun tek ayağını kaldırdığı an
+    olcek: 1.6, x: 0.0, y: -0.25,
+    egim: 55, cevir: 60,                       // 60 = gaga resimdeki gibi sağa baksın
+    metin: [
+      "Merhaba! Ben <b>flamingo</b>. Kızılırmak Deltası Kuş Cenneti'nin sığ sularında yürüyen pembe bir kuşum.",
+      "Uzun ince bacaklarım sayesinde suyun içinde rahatça yürürüm. Boyum 120 ile 145 santimetre arasında.",
+      "Biliyor musun, yumurtadan çıktığımda pembe değildim! Yavru flamingolar gri ya da beyaz tüylü olur.",
+      "Pembe rengimi yediğim besinlerden alırım. Algler ve küçük karidesler beni pembe yapar.",
+      "Gagam ilginç bir şekilde aşağı doğru kıvrıktır. Başımı ters çevirip suyu gagamla süzerek beslenirim.",
+      "Şimdi neden tek ayak üstünde durduğumu merak ediyorsun, değil mi? Böylece daha az yorulur, vücut ısımı korurum.",
+      "Kalabalık sürüler halinde yaşamayı severim. Sürüde kendimi güvende hissederim.",
+      "Sulak alanları korursan beni burada görmeye devam edebilirsin. Hoşça kal!"
+    ],
+    zamanlar: [0, 7.1, 14.9, 21.4, 27.2, 34.0, 40.6, 45.6]
+  },
+  {
+    ad: 'Kara Leylek',
+    hedef: 3,
+    model: './karaleylek_model.glb',
+    ses: ['./karaleylek_ses.mp3'],
+    konusmaAni: 5.4,                           // sn: leyleğin kayaya konup kanatlarını kapattığı an
+    olcek: 1.6, x: 0.0, y: -0.25,
+    egim: 55, cevir: 60,                       // 60 = gaga resimdeki gibi sağa baksın
+    metin: [
+      "Merhaba! Ben <b>kara leylek</b>. Kızılırmak Deltası Kuş Cenneti'nin sularında beslenen, utangaç bir leyleğim.",
+      "Tüylerimin çoğu siyahtır ama ışıkta yeşil ve mor renklerde parlar. Karnım ise bembeyazdır.",
+      "Uzun gagam, bacaklarım ve gözümün çevresi kırmızıdır. Bu yüzden beni kolayca tanıyabilirsin.",
+      "Boyum yaklaşık 1 metre, kanatlarımı açınca 1,5 metreyi bulur.",
+      "Geniş kanatlarım sayesinde sıcak hava akımlarında kanat çırpmadan süzülürüm. Az önce kayaya da böyle indim!",
+      "Sığ sularda yavaşça yürüyüp balık, kurbağa ve böcek avlarım.",
+      "Akrabam ak leylek gibi çatılarda yaşamam. İnsanlardan uzak, yaşlı ormanlarda ya da kayalıklarda yuva yaparım.",
+      "Kışın uzun bir yolculuğa çıkıp Afrika'ya göç ederim. Doğamızı korursan her bahar geri dönerim. Hoşça kal!"
+    ],
+    zamanlar: [0, 7.9, 15.1, 21.6, 26.9, 34.1, 38.8, 46.5]
+  },
+  {
+    ad: 'Yeşilbaş Ördek',
+    hedef: 4,
+    model: './ordek_model.glb',
+    ses: ['./ordek_ses.mp3'],
+    konusmaAni: 5.4,
+    olcek: 1.6, x: 0, y: -0.22, egim: 55, cevir: 60,
+    metin: [
+      "Merhaba! Ben yeşilbaş ördek; Kızılırmak Deltası'nın sazlıklarında ve göllerinde yaşarım.",
+      'Parlak yeşil başım ve boynumdaki beyaz halka, benim erkek olduğumu gösterir.',
+      'Göğsüm kestane rengi, gövdem gri; kuyruğumdaki kıvrık siyah tüyler yalnızca erkeklerde bulunur.',
+      'Dişilerimiz ise kahverengi benekli tüyleriyle sazlıkta kolayca gizlenir.',
+      'Kanatlarımda beyaz çizgilerle çevrili mavi bir ayna lekesi vardır; ikimizde de bulunur.',
+      'Ben bir yüzey ördeğiyim: dalmak yerine başımı suya sokup kuyruğumu havaya dikerek beslenirim.',
+      'Gagamdaki ince taraklarla sudan tohum, bitki ve küçük canlıları süzerim; perde ayaklarımla da kürek çekerim.',
+      'Bugün çiftliklerde gördüğünüz evcil ördeklerin çoğunun atası benim. Sulak alanları korursanız, ben de burada kalırım!'
+    ],
+    zamanlar: [0, 6.3, 11.3, 18.0, 22.8, 28.5, 34.4, 41.5]
+  }
+];
+/* ===================================================================== */
+
+const altyazi = document.getElementById('altyazi');
+const tekrarBtn = document.getElementById('tekrar');
+const ipucu = document.getElementById('ipucu');
+let aktifKus = null;          // şu an kamerada görünen kuş
+
+function oynat(k, ad, { dongu = true, gecis = 0.4 } = {}) {
+  const yeni = k.klipler[ad];
+  if (!yeni) return;
+  yeni.reset();
+  yeni.setLoop(dongu ? THREE.LoopRepeat : THREE.LoopOnce, dongu ? Infinity : 1);
+  yeni.clampWhenFinished = !dongu;
+  yeni.enabled = true;
+  yeni.setEffectiveWeight(1);
+  if (k.aktif && k.aktif !== yeni) yeni.crossFadeFrom(k.aktif, gecis, false);
+  yeni.play();
+  k.aktif = yeni;
+}
+
+async function sesBul(k) {
+  k.audio = new Audio(); k.audio.preload = 'auto'; k.sesVar = false;
+  for (const yol of k.ses) {
+    try {
+      const r = await fetch(yol, { method: 'HEAD', cache: 'no-store' });
+      if (r.ok) { k.audio.src = yol; k.sesVar = true; break; }
+    } catch (e) {}
+  }
+  k.audio.addEventListener('ended', () => konusmaBitti(k));
+  k.audio.addEventListener('error', () => { k.sesVar = false; });
+}
+
+// satır başlangıç zamanları (zamanlar yoksa metin uzunluğuna göre bölünür)
+function satirZamanlari(k, toplam) {
+  if (k.zamanlar) return k.zamanlar;
+  const uz = k.metin.map(s => s.replace(/<[^>]+>/g, '').length);
+  const t = uz.reduce((a, b) => a + b, 0); let c = 0;
+  return uz.map(u => { const z = c / t * toplam; c += u; return z; });
+}
+
+function altyaziGuncelle(k, saniye, toplam) {
+  if (k !== aktifKus) return;
+  const Z = satirZamanlari(k, toplam);
+  let i = 0;
+  while (i + 1 < Z.length && Z[i + 1] <= saniye) i++;
+  if (i !== k.satir) { k.satir = i; altyazi.innerHTML = k.metin[i]; }
+  altyazi.style.display = 'block';
+}
+
+function konusmaBaslat(k) {
+  k.durum = 'konusma';
+  k.satir = -1;
+  k.sessizSaat = 0;
+  tekrarBtn.style.display = 'none';
+  oynat(k, 'Konusma', { gecis: 0.5 });
+  if (k.sesVar) {
+    k.audio.currentTime = 0;
+    k.audio.play().catch(() => { k.sesVar = false; });
+  }
+}
+
+function konusmaBitti(k) {
+  if (k.durum !== 'konusma') return;
+  k.durum = 'bekleme';
+  oynat(k, 'Bekleme', { gecis: 0.6 });
+  if (k === aktifKus) {
+    setTimeout(() => { if (k.durum === 'bekleme' && k === aktifKus) altyazi.style.display = 'none'; }, 1500);
+    tekrarBtn.style.display = 'block';
+  }
+}
+
+tekrarBtn.addEventListener('click', () => { if (aktifKus) konusmaBaslat(aktifKus); });
+
+async function basla() {
+  document.getElementById('baslat').style.display = 'none';
+  await Promise.all(KUSLAR.map(sesBul));
+  // iOS/Android: sesin sonradan çalabilmesi için dokunuşta kilidi aç
+  for (const k of KUSLAR) {
+    if (!k.sesVar) continue;
+    try { k.audio.muted = true; await k.audio.play(); k.audio.pause(); k.audio.currentTime = 0; k.audio.muted = false; } catch (e) {}
+  }
+
+  const mindar = new MindARThree({
+    container: document.getElementById('ar'),
+    imageTargetSrc: HEDEF,
+    maxTrack: 1,
+    filterMinCF: 0.0001, filterBeta: 0.001,
+    uiScanning: 'no', uiLoading: 'yes'
+  });
+  const { renderer, scene, camera } = mindar;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a7a60, 2.2));
+  const gunes = new THREE.DirectionalLight(0xffffff, 2.0);
+  gunes.position.set(0.5, 1, 2);
+  scene.add(gunes);
+
+  const yukleyici = new GLTFLoader();
+  for (const k of KUSLAR) {
+    k.durum = 'bekliyor'; k.satir = -1; k.klipler = {}; k.aktif = null; k.sessizSaat = 0;
+    const anchor = mindar.addAnchor(k.hedef);
+    const gltf = await yukleyici.loadAsync(k.model);
+    const model = gltf.scene;
+    model.rotation.x = Math.PI / 2;          // Blender'da yukarı -> sayfanın dışına
+    model.scale.setScalar(k.olcek);
+    const cevir = new THREE.Group(); cevir.rotation.z = k.cevir * Math.PI / 180; cevir.add(model);
+    const egim = new THREE.Group(); egim.rotation.x = -k.egim * Math.PI / 180; egim.add(cevir);
+    const yer = new THREE.Group(); yer.position.set(k.x, k.y, 0); yer.add(egim);
+    anchor.group.add(yer);
+    model.visible = false;
+    k.mixer = new THREE.AnimationMixer(model);
+    for (const clip of gltf.animations) k.klipler[clip.name] = k.mixer.clipAction(clip);
+    k.mixer.timeScale = 0;
+
+    anchor.onTargetFound = () => {
+      aktifKus = k;
+      ipucu.style.display = 'none';
+      model.visible = true;
+      k.mixer.timeScale = 1;
+      // başka bir kuşun sesi çalıyorsa durdur
+      for (const d of KUSLAR) if (d !== k && d.sesVar && !d.audio.paused) d.audio.pause();
+      if (k.durum === 'bekliyor') {
+        k.durum = 'giris';
+        oynat(k, 'Giris', { dongu: false, gecis: 0 });
+      } else if (k.durum === 'konusma') {
+        if (k.sesVar && k.audio.paused) k.audio.play().catch(() => {});
+      } else if (k.durum === 'bekleme') {
+        tekrarBtn.style.display = 'block';
+      }
+    };
+    anchor.onTargetLost = () => {
+      k.mixer.timeScale = 0;
+      if (k.sesVar) k.audio.pause();
+      if (aktifKus === k) {
+        aktifKus = null;
+        altyazi.style.display = 'none';
+        tekrarBtn.style.display = 'none';
+        ipucu.style.display = 'block';
+      }
+    };
+  }
+
+  await mindar.start();
+  ipucu.style.display = 'block';
+  const saat = new THREE.Clock();
+  renderer.setAnimationLoop(() => {
+    const dt = saat.getDelta();
+    for (const k of KUSLAR) {
+      k.mixer.update(dt);
+      if (k.durum === 'giris' && k.klipler['Giris'] && k.klipler['Giris'].time >= k.konusmaAni) konusmaBaslat(k);
+      if (k.durum === 'konusma' && k === aktifKus) {
+        if (k.sesVar) {
+          if (!k.audio.paused) altyaziGuncelle(k, k.audio.currentTime, k.audio.duration || 45);
+        } else {
+          // ses yoksa: metni okuma hızında göster, sonra bitir
+          const toplam = k.metin.join(' ').length * 0.065;
+          k.sessizSaat += dt;
+          altyaziGuncelle(k, k.sessizSaat, toplam);
+          if (k.sessizSaat >= toplam) konusmaBitti(k);
+        }
+      }
+    }
+    renderer.render(scene, camera);
+  });
+}
+document.getElementById('baslatBtn').addEventListener('click', basla);
+</script>
+</body>
+</html>
